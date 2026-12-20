@@ -9,6 +9,7 @@ from app.schemas import (
     PatientCreate,
     PatientDetail,
     PatientListItem,
+    PatientUpdate,
     VisitCreate,
     VisitResponse,
 )
@@ -143,6 +144,89 @@ def create_patient_with_first_visit(
                 plan=body.plan.strip(),
                 visit_date=visit_date,
             )
+        ],
+    )
+
+
+@router.put("/{patient_id}", response_model=PatientDetail)
+def update_patient(
+    patient_id: int,
+    body: PatientUpdate,
+    doctor_id: int = Depends(get_current_doctor_id),
+):
+    full_name = body.full_name.strip()
+    if not full_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Patient name is required.",
+        )
+
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE patients
+                SET full_name = :full_name, age = :age
+                WHERE patient_id = :patient_id
+                  AND doctor_id = :doctor_id
+                """,
+                {
+                    "full_name": full_name,
+                    "age": body.age,
+                    "patient_id": patient_id,
+                    "doctor_id": doctor_id,
+                },
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Patient not found.",
+                )
+            conn.commit()
+
+            cur.execute(
+                """
+                SELECT patient_id, full_name, age, created_at
+                FROM patients
+                WHERE patient_id = :patient_id
+                  AND doctor_id = :doctor_id
+                """,
+                {"patient_id": patient_id, "doctor_id": doctor_id},
+            )
+            patient_row = cur.fetchone()
+
+            cur.execute(
+                """
+                SELECT visit_id, diagnosis, plan, visit_date
+                FROM visits
+                WHERE patient_id = :patient_id
+                ORDER BY visit_date DESC, visit_id DESC
+                """,
+                {"patient_id": patient_id},
+            )
+            visit_rows = cur.fetchall()
+    except HTTPException:
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return PatientDetail(
+        patient_id=patient_row[0],
+        full_name=patient_row[1],
+        age=patient_row[2],
+        created_at=patient_row[3],
+        visits=[
+            VisitResponse(
+                visit_id=visit[0],
+                diagnosis=visit[1],
+                plan=visit[2],
+                visit_date=visit[3],
+            )
+            for visit in visit_rows
         ],
     )
 

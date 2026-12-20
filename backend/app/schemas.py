@@ -1,11 +1,27 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field
+import re
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class DoctorCreate(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=150)
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=8, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalized = value.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("Enter a valid email address.")
+        return normalized
 
 
 class DoctorInfo(BaseModel):
@@ -37,6 +53,11 @@ class PatientCreate(BaseModel):
     age: int = Field(..., ge=0, le=130)
     diagnosis: str = Field(..., min_length=1, max_length=500)
     plan: str = Field(..., min_length=1)
+
+
+class PatientUpdate(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=150)
+    age: int = Field(..., ge=0, le=130)
 
 
 class PatientListItem(BaseModel):
