@@ -47,7 +47,7 @@ def get_current_doctor_id(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token payload",
             )
-        return int(doctor_id)
+        parsed_doctor_id = int(doctor_id)
     except jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -58,3 +58,23 @@ def get_current_doctor_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication token.",
         )
+
+    from app.database import get_connection
+
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT is_active FROM doctors WHERE doctor_id = :doctor_id",
+                {"doctor_id": parsed_doctor_id},
+            )
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not row or not row[0]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This account is no longer active. Please contact support.",
+        )
+    return parsed_doctor_id

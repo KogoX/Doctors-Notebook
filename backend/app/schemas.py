@@ -24,10 +24,49 @@ class DoctorCreate(BaseModel):
         return normalized
 
 
+class DoctorProfileUpdate(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=150)
+    email: str = Field(..., min_length=3, max_length=254)
+    specialty: str = Field(default="", max_length=120)
+    profile_photo: Optional[str] = Field(default=None, max_length=650_000)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalized = value.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("Enter a valid email address.")
+        return normalized
+
+    @field_validator("profile_photo")
+    @classmethod
+    def validate_profile_photo(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and not re.fullmatch(
+            r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}",
+            value,
+        ):
+            raise ValueError("Profile photo must be a JPEG, PNG, or WebP data URL.")
+        return value
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
+class AccountDeactivation(BaseModel):
+    password: str = Field(..., min_length=1, max_length=256)
+
+
 class DoctorInfo(BaseModel):
     doctor_id: int
     full_name: str
     email: str
+    specialty: Optional[str] = None
+
+
+class DoctorProfile(DoctorInfo):
+    profile_photo: Optional[str] = None
 
 
 class LoginResponse(BaseModel):
