@@ -42,14 +42,20 @@ def list_patients(
                     v.visit_date
                 FROM patients p
                 LEFT JOIN (
-                    SELECT patient_id, diagnosis, plan, visit_date,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY patient_id
-                               ORDER BY visit_date DESC, visit_id DESC
-                           ) AS rn
-                    FROM visits
+                    SELECT patient_id, diagnosis, plan, visit_date
+                    FROM (
+                        SELECT v.patient_id, v.diagnosis, v.plan, v.visit_date,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY v.patient_id
+                                   ORDER BY v.visit_date DESC, v.visit_id DESC
+                               ) AS rn
+                        FROM visits v
+                        JOIN patients owner ON owner.patient_id = v.patient_id
+                        WHERE owner.doctor_id = :doctor_id
+                    )
+                    WHERE rn = 1
                 ) v
-                  ON v.patient_id = p.patient_id AND v.rn = 1
+                  ON v.patient_id = p.patient_id
                 WHERE p.doctor_id = :doctor_id
                   {search_clause}
                 ORDER BY NVL(v.visit_date, p.created_at) DESC

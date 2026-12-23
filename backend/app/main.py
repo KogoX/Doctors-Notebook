@@ -31,3 +31,7 @@ app.include_router(patients.router)
 @app.get("/health", tags=["Health"])
 def health_check():
     return {"status": "ok"}
+
+@app.get("/")
+def root():
+    return {"status": "ok", "message": "Doctor's Notebook API is running"}
