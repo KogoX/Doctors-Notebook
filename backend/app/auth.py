@@ -65,7 +65,11 @@ def get_current_doctor_id(
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT is_active FROM doctors WHERE doctor_id = :doctor_id",
+                """
+                SELECT is_active
+                FROM doctors
+                WHERE doctor_id = :doctor_id
+                """,
                 {"doctor_id": parsed_doctor_id},
             )
             row = cur.fetchone()

@@ -10,6 +10,37 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class EmailRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalized = value.strip()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("Enter a valid email address.")
+        return normalized
+
+
+class EmailVerificationCode(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("code")
+    @classmethod
+    def validate_code(cls, value: str) -> str:
+        if not re.fullmatch(r"[0-9]{6}", value):
+            raise ValueError("Enter the 6-digit code from your email.")
+        return value
+
+
+class EmailCodeRequest(EmailRequest, EmailVerificationCode):
+    pass
+
+
+class PasswordReset(EmailCodeRequest):
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
 class DoctorCreate(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=150)
     email: str = Field(..., min_length=3, max_length=254)
@@ -63,10 +94,15 @@ class DoctorInfo(BaseModel):
     full_name: str
     email: str
     specialty: Optional[str] = None
+    email_verified: bool = False
 
 
 class DoctorProfile(DoctorInfo):
     profile_photo: Optional[str] = None
+
+
+class AuthActionResponse(BaseModel):
+    message: str
 
 
 class LoginResponse(BaseModel):

@@ -1,0 +1,24 @@
+﻿# Secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+
+# Oracle / local wallets or certs (if stored locally)
+wallet/
+*.pem
+*.p12
+*.sso
+
+# Logs & OS junk
+*.log
+.DS_Store
+Thumbs.db

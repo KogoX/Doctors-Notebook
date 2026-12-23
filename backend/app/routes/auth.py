@@ -1,30 +1,64 @@
+import hashlib
+import hmac
+import logging
 import secrets
 
 import oracledb
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth import (
+    JWT_SECRET,
     create_access_token,
     get_current_doctor_id,
     hash_password,
     verify_password,
 )
 from app.database import get_connection
+from app.email_delivery import EmailDeliveryError, send_auth_code
 from app.schemas import (
     AccountDeactivation,
+    AuthActionResponse,
     DoctorCreate,
     DoctorInfo,
     DoctorProfile,
     DoctorProfileUpdate,
+    EmailRequest,
+    EmailVerificationCode,
     LoginRequest,
     LoginResponse,
     PasswordChange,
+    PasswordReset,
 )
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+logger = logging.getLogger(__name__)
+MAX_AUTH_CODE_ATTEMPTS = 5
 
 
-@router.post("/register", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
+def _new_auth_code(purpose: str) -> tuple[str, str]:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    digest = hmac.new(
+        JWT_SECRET.encode("utf-8"),
+        f"{purpose}:{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return code, digest
+
+
+def _send_code(recipient: str, subject: str, code: str, purpose: str) -> bool:
+    try:
+        send_auth_code(recipient, subject, code, purpose)
+    except EmailDeliveryError as error:
+        logger.warning("Authentication email could not be delivered: %s", error)
+        return False
+    return True
+
+
+@router.post(
+    "/register",
+    response_model=LoginResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 def register(body: DoctorCreate):
     full_name = body.full_name.strip()
     email = body.email.strip()
@@ -71,11 +105,272 @@ def register(body: DoctorCreate):
     finally:
         conn.close()
 
-    token = create_access_token(doctor_id, email)
     return LoginResponse(
-        access_token=token,
-        doctor=DoctorInfo(doctor_id=doctor_id, full_name=full_name, email=email),
+        access_token=create_access_token(doctor_id, email),
+        doctor=DoctorInfo(
+            doctor_id=doctor_id,
+            full_name=full_name,
+            email=email,
+            email_verified=False,
+        ),
     )
+
+
+@router.post("/request-email-verification", response_model=AuthActionResponse)
+def request_email_verification(doctor_id: int = Depends(get_current_doctor_id)):
+    conn = get_connection()
+    code = None
+    email = None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT email, email_verified
+                FROM doctors
+                WHERE doctor_id = :doctor_id AND is_active = 1
+                FOR UPDATE
+                """,
+                {"doctor_id": doctor_id},
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Account not found.",
+                )
+            email = row[0]
+            if row[1]:
+                return AuthActionResponse(message="This email is already verified.")
+            code, code_hash = _new_auth_code("email-verification")
+            cur.execute(
+                """
+                UPDATE doctors
+                SET email_verification_code_hash = :code_hash,
+                    email_verification_expires =
+                        SYSTIMESTAMP + INTERVAL '15' MINUTE,
+                    email_verification_attempts = 0
+                WHERE doctor_id = :doctor_id
+                """,
+                {"code_hash": code_hash, "doctor_id": doctor_id},
+            )
+            conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if not _send_code(
+        email,
+        "Verify your Doctor's Notebook email",
+        code,
+        "email verification",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured. Please try again later.",
+        )
+    return AuthActionResponse(message=f"A verification code was sent to {email}.")
+
+
+@router.post("/verify-email", response_model=AuthActionResponse)
+def verify_email(
+    body: EmailVerificationCode,
+    doctor_id: int = Depends(get_current_doctor_id),
+):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT email_verification_code_hash,
+                       CASE WHEN email_verification_expires > SYSTIMESTAMP
+                            THEN 1 ELSE 0 END,
+                       email_verification_attempts, email_verified
+                FROM doctors
+                WHERE doctor_id = :doctor_id AND is_active = 1
+                FOR UPDATE
+                """,
+                {"doctor_id": doctor_id},
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Account not found.",
+                )
+            if row[3]:
+                conn.rollback()
+                return AuthActionResponse(message="This email is already verified.")
+            if (
+                not row[0]
+                or not row[1]
+                or row[2] >= MAX_AUTH_CODE_ATTEMPTS
+                or not hmac.compare_digest(
+                    row[0],
+                    _code_digest("email-verification", body.code),
+                )
+            ):
+                if row[2] < MAX_AUTH_CODE_ATTEMPTS:
+                    cur.execute(
+                        """
+                        UPDATE doctors
+                        SET email_verification_attempts =
+                            email_verification_attempts + 1
+                        WHERE doctor_id = :doctor_id
+                        """,
+                        {"doctor_id": doctor_id},
+                    )
+                    conn.commit()
+                else:
+                    conn.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The verification code is invalid or expired.",
+                )
+            cur.execute(
+                """
+                UPDATE doctors
+                SET email_verified = 1,
+                    email_verification_code_hash = NULL,
+                    email_verification_expires = NULL,
+                    email_verification_attempts = 0
+                WHERE doctor_id = :doctor_id
+                """,
+                {"doctor_id": doctor_id},
+            )
+            conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return AuthActionResponse(message="Email verified successfully.")
+
+
+@router.post("/forgot-password", response_model=AuthActionResponse)
+def forgot_password(body: EmailRequest):
+    conn = get_connection()
+    code = None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT doctor_id
+                FROM doctors
+                WHERE LOWER(email) = LOWER(:email) AND is_active = 1
+                FOR UPDATE
+                """,
+                {"email": body.email.strip()},
+            )
+            row = cur.fetchone()
+            if row:
+                code, code_hash = _new_auth_code("password-reset")
+                cur.execute(
+                    """
+                    UPDATE doctors
+                    SET password_reset_code_hash = :code_hash,
+                        password_reset_expires = SYSTIMESTAMP + INTERVAL '15' MINUTE,
+                        password_reset_attempts = 0
+                    WHERE doctor_id = :doctor_id
+                    """,
+                    {"code_hash": code_hash, "doctor_id": row[0]},
+                )
+                conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if code:
+        _send_code(
+            body.email.strip(),
+            "Reset your Doctor's Notebook password",
+            code,
+            "password reset",
+        )
+    return AuthActionResponse(
+        message="If an active account uses this email, a password reset code has been sent."
+    )
+
+
+@router.post("/reset-password", response_model=AuthActionResponse)
+def reset_password(body: PasswordReset):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT doctor_id, password_reset_code_hash,
+                       CASE WHEN password_reset_expires > SYSTIMESTAMP
+                            THEN 1 ELSE 0 END,
+                       password_reset_attempts
+                FROM doctors
+                WHERE LOWER(email) = LOWER(:email) AND is_active = 1
+                FOR UPDATE
+                """,
+                {"email": body.email.strip()},
+            )
+            row = cur.fetchone()
+            if (
+                not row
+                or not row[1]
+                or not row[2]
+                or row[3] >= MAX_AUTH_CODE_ATTEMPTS
+                or not hmac.compare_digest(
+                    row[1],
+                    _code_digest("password-reset", body.code),
+                )
+            ):
+                if row and row[3] < MAX_AUTH_CODE_ATTEMPTS:
+                    cur.execute(
+                        """
+                        UPDATE doctors
+                        SET password_reset_attempts = password_reset_attempts + 1
+                        WHERE doctor_id = :doctor_id
+                        """,
+                        {"doctor_id": row[0]},
+                    )
+                    conn.commit()
+                else:
+                    conn.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The reset code is invalid or expired.",
+                )
+            cur.execute(
+                """
+                UPDATE doctors
+                SET password_hash = :password_hash,
+                    password_reset_code_hash = NULL,
+                    password_reset_expires = NULL,
+                    password_reset_attempts = 0
+                WHERE doctor_id = :doctor_id
+                """,
+                {
+                    "password_hash": hash_password(body.new_password),
+                    "doctor_id": row[0],
+                },
+            )
+            conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return AuthActionResponse(message="Password reset. You can now sign in.")
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -85,7 +380,8 @@ def login(body: LoginRequest):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT doctor_id, full_name, email, password_hash, specialty, is_active
+                SELECT doctor_id, full_name, email, password_hash, specialty,
+                       is_active, email_verified
                 FROM doctors
                 WHERE LOWER(email) = LOWER(:email)
                 """,
@@ -111,8 +407,17 @@ def login(body: LoginRequest):
             full_name=full_name,
             email=email,
             specialty=row[4],
+            email_verified=bool(row[6]),
         ),
     )
+
+
+def _code_digest(purpose: str, code: str) -> str:
+    return hmac.new(
+        JWT_SECRET.encode("utf-8"),
+        f"{purpose}:{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 @router.get("/profile", response_model=DoctorProfile)
@@ -122,7 +427,8 @@ def get_profile(doctor_id: int = Depends(get_current_doctor_id)):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT doctor_id, full_name, email, specialty, profile_photo
+                SELECT doctor_id, full_name, email, specialty, profile_photo,
+                       email_verified
                 FROM doctors
                 WHERE doctor_id = :doctor_id AND is_active = 1
                 """,
@@ -143,6 +449,7 @@ def get_profile(doctor_id: int = Depends(get_current_doctor_id)):
         email=row[2],
         specialty=row[3],
         profile_photo=row[4],
+        email_verified=bool(row[5]),
     )
 
 
@@ -161,6 +468,7 @@ def update_profile(
         )
 
     conn = get_connection()
+    email_changed = False
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -180,21 +488,59 @@ def update_profile(
 
             cur.execute(
                 """
-                UPDATE doctors
-                SET full_name = :full_name,
-                    email = :email,
-                    specialty = :specialty,
-                    profile_photo = :profile_photo
+                SELECT email
+                FROM doctors
                 WHERE doctor_id = :doctor_id AND is_active = 1
                 """,
-                {
-                    "full_name": full_name,
-                    "email": email,
-                    "specialty": specialty,
-                    "profile_photo": body.profile_photo,
-                    "doctor_id": doctor_id,
-                },
+                {"doctor_id": doctor_id},
             )
+            current = cur.fetchone()
+            if not current:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Account not found.",
+                )
+            email_changed = current[0].lower() != email.lower()
+            if email_changed:
+                cur.execute(
+                    """
+                    UPDATE doctors
+                    SET full_name = :full_name,
+                        email = :email,
+                        specialty = :specialty,
+                        profile_photo = :profile_photo,
+                        email_verified = 0,
+                        email_verification_code_hash = NULL,
+                        email_verification_expires = NULL,
+                        email_verification_attempts = 0
+                    WHERE doctor_id = :doctor_id AND is_active = 1
+                    """,
+                    {
+                        "full_name": full_name,
+                        "email": email,
+                        "specialty": specialty,
+                        "profile_photo": body.profile_photo,
+                        "doctor_id": doctor_id,
+                    },
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE doctors
+                    SET full_name = :full_name,
+                        email = :email,
+                        specialty = :specialty,
+                        profile_photo = :profile_photo
+                    WHERE doctor_id = :doctor_id AND is_active = 1
+                    """,
+                    {
+                        "full_name": full_name,
+                        "email": email,
+                        "specialty": specialty,
+                        "profile_photo": body.profile_photo,
+                        "doctor_id": doctor_id,
+                    },
+                )
             if cur.rowcount == 0:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -203,7 +549,8 @@ def update_profile(
             conn.commit()
             cur.execute(
                 """
-                SELECT doctor_id, full_name, email, specialty, profile_photo
+                SELECT doctor_id, full_name, email, specialty, profile_photo,
+                       email_verified
                 FROM doctors
                 WHERE doctor_id = :doctor_id
                 """,
@@ -224,6 +571,7 @@ def update_profile(
         email=row[2],
         specialty=row[3],
         profile_photo=row[4],
+        email_verified=bool(row[5]),
     )
 
 
