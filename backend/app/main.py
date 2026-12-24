@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import close_db_pool, init_db_pool
-from app.routes import auth, patients
+from app.routes import auth, patients, sync
 
 
 @asynccontextmanager
@@ -26,6 +26,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(patients.router)
+app.include_router(sync.router)
 
 
 @app.get("/health", tags=["Health"])

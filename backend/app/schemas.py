@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Annotated, List, Literal, Optional, Union
 import re
 
 from pydantic import BaseModel, Field, field_validator
@@ -150,3 +150,80 @@ class PatientDetail(BaseModel):
     age: int
     created_at: datetime
     visits: List[VisitResponse]
+
+
+class SyncPatientUpsert(BaseModel):
+    operation: Literal["patient.upsert"]
+    client_uuid: str = Field(..., min_length=1, max_length=64)
+    full_name: str = Field(..., min_length=1, max_length=150)
+    age: int = Field(..., ge=0, le=130)
+
+
+class SyncVisitUpsert(BaseModel):
+    operation: Literal["visit.upsert"]
+    client_uuid: str = Field(..., min_length=1, max_length=64)
+    patient_client_uuid: str = Field(..., min_length=1, max_length=64)
+    diagnosis: str = Field(..., min_length=1, max_length=500)
+    plan: str = Field(..., min_length=1)
+    visit_date: Optional[datetime] = None
+
+
+class SyncPatientDelete(BaseModel):
+    operation: Literal["patient.delete"]
+    client_uuid: str = Field(..., min_length=1, max_length=64)
+
+
+class SyncVisitDelete(BaseModel):
+    operation: Literal["visit.delete"]
+    client_uuid: str = Field(..., min_length=1, max_length=64)
+
+
+SyncOperation = Annotated[
+    Union[
+        SyncPatientUpsert,
+        SyncVisitUpsert,
+        SyncPatientDelete,
+        SyncVisitDelete,
+    ],
+    Field(discriminator="operation"),
+]
+
+
+class SyncPushRequest(BaseModel):
+    operation: SyncOperation
+
+
+class SyncedPatient(BaseModel):
+    patient_id: int
+    client_uuid: str
+    full_name: str
+    age: int
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
+
+
+class SyncedVisit(BaseModel):
+    visit_id: int
+    client_uuid: str
+    patient_id: int
+    patient_client_uuid: str
+    diagnosis: str
+    plan: str
+    visit_date: datetime
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
+
+
+class SyncPullResponse(BaseModel):
+    patients: List[SyncedPatient]
+    visits: List[SyncedVisit]
+    server_time: datetime
+
+
+class SyncPushResponse(BaseModel):
+    entity_type: Literal["patient", "visit"]
+    client_uuid: str
+    server_id: int
+    updated_at: datetime
+    deleted_at: Optional[datetime] = None
