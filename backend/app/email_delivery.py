@@ -33,7 +33,7 @@ def send_auth_code(recipient: str, subject: str, code: str, purpose: str) -> Non
     message["From"] = sender
     message["To"] = recipient
     message.set_content(
-        f"Your Doctor's Notebook {purpose} code is {code}.\n\n"
+        f"Your NoteMD {purpose} code is {code}.\n\n"
         "This code expires in 15 minutes. If you did not request it, "
         "you can safely ignore this email."
     )

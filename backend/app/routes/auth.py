@@ -165,7 +165,7 @@ def request_email_verification(doctor_id: int = Depends(get_current_doctor_id)):
 
     if not _send_code(
         email,
-        "Verify your Doctor's Notebook email",
+        "Verify your NoteMD email",
         code,
         "email verification",
     ):
@@ -293,7 +293,7 @@ def forgot_password(body: EmailRequest):
     if code:
         _send_code(
             body.email.strip(),
-            "Reset your Doctor's Notebook password",
+            "Reset your NoteMD password",
             code,
             "password reset",
         )

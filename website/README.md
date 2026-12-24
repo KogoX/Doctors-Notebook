@@ -1,4 +1,4 @@
-# Doctor's Notebook public website
+# NoteMD public website
 
 This is a standalone, responsive website for the public app overview, install
 prompt, Privacy Policy, and Terms of Service. Its semantic page content is

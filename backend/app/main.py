@@ -14,7 +14,7 @@ async def lifespan(app: FastAPI):
     close_db_pool()
 
 
-app = FastAPI(title="Doctor's Notebook API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="NoteMD API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,4 +34,4 @@ def health_check():
 
 @app.get("/")
 def root():
-    return {"status": "ok", "message": "Doctor's Notebook API is running"}
+    return {"status": "ok", "message": "NoteMD API is running"}
