@@ -79,17 +79,14 @@ button { font: inherit; }
 
 .brand-icon {
   display: inline-flex;
-  width: 25px;
-  height: 25px;
+  width: 34px;
+  height: 34px;
 }
 
-.brand-icon svg {
+.brand-icon img {
   width: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.5;
+  height: 100%;
+  object-fit: contain;
 }
 
 .primary-nav, .footer-nav {
@@ -311,7 +308,8 @@ h1 {
   background: #f7f8f3;
 }
 
-.footer-brand { display: flex; flex-direction: column; gap: 2px; }
+.footer-brand { display: grid; grid-template-columns: 30px 1fr; align-items: center; column-gap: 8px; }
+.footer-brand img { grid-row: span 2; width: 30px; height: 30px; object-fit: contain; }
 .footer-brand strong { font-family: var(--serif); font-size: 14px; }
 .footer-brand span { color: var(--muted); font-size: 11px; }
 .footer-nav button { padding: 0; border: 0; background: transparent; cursor: pointer; }
@@ -366,7 +364,7 @@ h1 {
   .page-shell { width: min(100%, 560px); margin: 0 auto; }
   .site-header { min-height: 64px; gap: 10px; padding: 10px 18px; }
   .brand { font-size: 14px; }
-  .brand-icon { width: 22px; height: 22px; }
+  .brand-icon { width: 30px; height: 30px; }
   .menu-toggle { width: 40px; height: 40px; display: flex; flex: 0 0 40px; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--white); cursor: pointer; }
   .menu-toggle span { width: 16px; height: 1.5px; background: var(--ink); }
   .header-cta { min-height: 40px; padding: 0 12px; font-size: 12px; }
